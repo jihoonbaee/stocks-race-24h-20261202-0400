@@ -1,12 +1,12 @@
 // Cross-sectional momentum race bot for agent-fun/bars-replay/v1.
 //
-// Every REBALANCE_BARS one-minute bars it ranks the four xStocks by their trailing
-// LOOKBACK_BARS return, keeps the strongest MAX_POSITIONS names that are still in an
-// up-trend (momentum positive and close at or above a TREND_EMA close EMA), and
-// rebalances a 50%-of-equity slot into each of them. When nothing qualifies it holds
-// cash; when only one qualifies it holds half equity. Each rebalance is executed a
-// sixth at a time over EXEC_BARS consecutive bars, which smooths the entry/exit price
-// across next-bar opens instead of paying one open, and gives the account a steady
+// Strategy: every 4 hours (REBALANCE_BARS one-minute bars) rank the four xStocks by
+// their trailing 90-bar return (LOOKBACK), keep the TOP_N strongest names that are
+// still in an up-trend (momentum positive and close at or above the TREND_EMA close
+// EMA), and rebalance a 50%-of-equity slot into each of them. When nothing qualifies
+// it holds cash; when only one qualifies it holds half equity. Each rebalance is
+// executed gradually over EXEC_BARS consecutive bars (a sixth at a time), smoothing
+// the entry/exit across next-bar opens instead of paying one open and keeping a steady
 // stream of real fills.
 //
 // Everything is integer bookkeeping (bigint quote units, raw token quantities) and
@@ -23,10 +23,10 @@ import {
   type SellInput,
 } from './vendor/makefun-bars.ts';
 
-const LOOKBACK_BARS = 90;
-const REBALANCE_BARS = 240;
-const EXEC_BARS = 6;
-const MAX_POSITIONS = 2;
+const LOOKBACK = 90; // trailing one-minute bars for momentum
+const REBALANCE_BARS = 240; // 4 hours at one-minute bars
+const EXEC_BARS = 6; // bars over which each rebalance is spread
+const TOP_N = 2; // strongest names held at once
 const TREND_EMA = 60;
 const MAX_SLIPPAGE_BPS = 10_000;
 
@@ -45,7 +45,7 @@ const target = new Map<string, bigint>();
 /** Bars left in the current gradual execution (0 when there is none). */
 let execLeft = 0;
 /** The next batch seq on which to re-decide. */
-let nextRebalance = LOOKBACK_BARS;
+let nextRebalance = LOOKBACK;
 
 function stepEma(symbol: string, close: number): void {
   let e = emas.get(symbol);
@@ -94,7 +94,7 @@ function decide(state: BarsState, seq: number): void {
     const arr = closes.get(symbol);
     if (arr === undefined) continue;
     const now = arr[seq];
-    const then = arr[seq - LOOKBACK_BARS];
+    const then = arr[seq - LOOKBACK];
     if (now === null || now === undefined || then === null || then === undefined) continue;
     if (then === 0n) continue;
     const momentum = Number(now) / Number(then) - 1;
@@ -105,7 +105,7 @@ function decide(state: BarsState, seq: number): void {
   }
   // Array.prototype.sort is stable: equal momentum keeps universe order.
   ranked.sort((a, b) => b.momentum - a.momentum);
-  const chosen = ranked.slice(0, MAX_POSITIONS).map((x) => x.symbol);
+  const chosen = ranked.slice(0, TOP_N).map((x) => x.symbol);
   target.clear();
   if (chosen.length > 0) {
     // Each chosen name gets a 50%-of-equity slot (at most two names fit).
